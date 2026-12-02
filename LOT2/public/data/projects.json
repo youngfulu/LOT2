@@ -160,28 +160,6 @@
       "indexImage": "ind_ComfyUI_00077_.png"
     },
     {
-      "path": "Gula Merah #stage",
-      "name": "Gula Merah",
-      "rawName": "Gula Merah #stage",
-      "images": [
-        "IMG_5170.JPG",
-        "ind_GM-9.png",
-        "photo_2022-08-12_13-03-54.jpg",
-        "Screenshot 2026-02-22 at 16.06.52.png",
-        "Screenshot 2026-02-22 at 16.06.57.png"
-      ],
-      "hasAbout": true,
-      "hasMore": true,
-      "tags": [
-        "stage"
-      ],
-      "location": "Bali, Indonesia.",
-      "city": "Bali",
-      "year": "2022",
-      "order": null,
-      "indexImage": "ind_GM-9.png"
-    },
-    {
       "path": "Han Kang's The Vegetarian #stage #installation ",
       "name": "Han Kang's The Vegetarian",
       "rawName": "Han Kang's The Vegetarian #stage #installation ",
@@ -308,28 +286,9 @@
       "indexImage": "ind_ComfyUI_00013_.png"
     },
     {
-      "path": "Lenny Kravitz #stage",
-      "name": "Lenny Kravitz",
-      "rawName": "Lenny Kravitz #stage",
-      "images": [
-        "Lenny Kravitz.webp",
-        "lenny kravitz2.webp"
-      ],
-      "hasAbout": true,
-      "hasMore": false,
-      "tags": [
-        "stage"
-      ],
-      "location": "Worldwide",
-      "city": "Worldwide",
-      "year": "2024",
-      "order": null,
-      "indexImage": "Lenny Kravitz.webp"
-    },
-    {
-      "path": "Mainline",
+      "path": "Mainline #Spatial",
       "name": "Mainline",
-      "rawName": "Mainline",
+      "rawName": "Mainline #Spatial",
       "images": [
         "1.jpg",
         "photo_2026-08-12_19-29-39 (2).jpg",
@@ -339,7 +298,9 @@
       ],
       "hasAbout": true,
       "hasMore": false,
-      "tags": [],
+      "tags": [
+        "spatial"
+      ],
       "location": "Moscow, Russia.",
       "city": "Moscow",
       "year": "2021",
@@ -567,9 +528,9 @@
       "indexImage": "a1.jpg"
     },
     {
-      "path": "set design ",
-      "name": "set design",
-      "rawName": "set design ",
+      "path": "Set design ",
+      "name": "Set design",
+      "rawName": "Set design ",
       "images": [
         "avgust ? .gif",
         "king kong magazine.webp",
@@ -614,25 +575,6 @@
       "indexImage": "ind_496709872_18008736773727365_777694170845982356_n.jpg"
     },
     {
-      "path": "Telegraph #spatial ",
-      "name": "Telegraph",
-      "rawName": "Telegraph #spatial ",
-      "images": [
-        "ComfyUI_00021_.png",
-        "Screenshot 2024-02-29 at 19.46.48.png"
-      ],
-      "hasAbout": true,
-      "hasMore": false,
-      "tags": [
-        "spatial"
-      ],
-      "location": "Moscow, Russia.",
-      "city": "Moscow",
-      "year": "2022",
-      "order": null,
-      "indexImage": "ComfyUI_00021_.png"
-    },
-    {
       "path": "THK #installation",
       "name": "THK",
       "rawName": "THK #installation",
@@ -675,31 +617,6 @@
       "year": "2024",
       "order": null,
       "indexImage": "ComfyUI_00060_.png"
-    },
-    {
-      "path": "Tower Building #spatial #installation",
-      "name": "Tower Building",
-      "rawName": "Tower Building #spatial #installation",
-      "images": [
-        "19.png",
-        "2.png",
-        "22.jpg",
-        "4.png",
-        "5.png",
-        "ComfyUI_00008_.png",
-        "ComfyUI_00024_.png"
-      ],
-      "hasAbout": true,
-      "hasMore": false,
-      "tags": [
-        "installation",
-        "spatial"
-      ],
-      "location": "Moscow, Russia .",
-      "city": "Moscow",
-      "year": "2024",
-      "order": null,
-      "indexImage": "19.png"
     },
     {
       "path": "Wish Circles #spatial #installation",
