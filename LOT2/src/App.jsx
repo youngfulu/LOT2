@@ -346,13 +346,16 @@ function entranceUrl(name, web = false) {
 }
 
 /**
- * Hold the desktop loader long enough for the frame carousel to read as a moment
- * rather than a flash — the mobile start screen reveals its "2" at 1560 ms, so the
- * same beat applies here. With no frames there is nothing to wait for, so the
- * loader keeps its original short hold.
+ * The desktop loader stays up until the carousel has shown every frame, so the
+ * set reads in full the way it does on the mobile start screen (13 frames at
+ * ENTRANCE_FRAME_MS ≈ 2.6 s). The two fallbacks below cover the cases where
+ * counting frames can't decide it: no frames at all, and reduced motion, where
+ * the carousel holds one still frame and would otherwise never finish counting.
  */
-const LOADER_HOLD_MS = 1600;
 const LOADER_HOLD_NO_FRAMES_MS = 500;
+const LOADER_HOLD_STILL_MS = 1600;
+/** Ceiling so a slow connection can't strand the visitor on the loader. */
+const LOADER_HOLD_MAX_MS = 5000;
 
 /**
  * Decode entrance frames one at a time and report how many are in cache.
@@ -401,6 +404,13 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
   const [frameIdx, setFrameIdx] = useState(0);
   const finishedRef = useRef(false);
   const mountedAtRef = useRef(Date.now());
+  const [reducedMotion] = useState(() => {
+    try {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      return false;
+    }
+  });
 
   const [readyFrameCount, readyFrameCountRef] = useProgressiveEntranceFrames(
     frames,
@@ -419,12 +429,22 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
     return () => cancelAnimationFrame(id);
   }, []);
 
-  // Assume there are frames until the (tiny) entrance.json says otherwise —
-  // starting short would let the loader exit before the list even lands, and the
-  // carousel would never show. Measured from mount so the hold doesn't restart
-  // when the list arrives and lengthens it.
-  const holdMs = entranceListReady && !frames.length ? LOADER_HOLD_NO_FRAMES_MS : LOADER_HOLD_MS;
+  // Hold until the carousel has been all the way round. Until entrance.json
+  // lands, assume there are frames — starting short would let the loader exit
+  // before the list arrives and the carousel would never show at all. Timed
+  // fallbacks are measured from mount so they don't restart mid-hold.
+  const noFrames = entranceListReady && !frames.length;
+  // frameIdx only moves forward and stops on the last frame, so reaching it
+  // means the whole set has been on screen.
+  const allFramesShown = frames.length > 1 && hasFrames && frameIdx >= frames.length - 1;
   useEffect(() => {
+    if (allFramesShown) {
+      setEnterDone(true);
+      return undefined;
+    }
+    let holdMs = LOADER_HOLD_MAX_MS;
+    if (noFrames) holdMs = LOADER_HOLD_NO_FRAMES_MS;
+    else if (reducedMotion) holdMs = LOADER_HOLD_STILL_MS;
     const remaining = Math.max(0, mountedAtRef.current + holdMs - Date.now());
     if (!remaining) {
       setEnterDone(true);
@@ -432,26 +452,27 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
     }
     const t = window.setTimeout(() => setEnterDone(true), remaining);
     return () => clearTimeout(t);
-  }, [holdMs]);
+  }, [noFrames, allFramesShown, reducedMotion]);
 
   // Advance only over frames already decoded, so a slow frame never shows blank.
   // A 5 fps flicker is exactly what prefers-reduced-motion is for, so hold frame
   // one instead — the picture still shows, it just doesn't move.
   useEffect(() => {
     if (!hasFrames || exiting) return undefined;
-    let reduced = false;
-    try {
-      reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch {
-      reduced = false;
-    }
-    if (reduced) return undefined;
-    const id = setInterval(
-      () => setFrameIdx((i) => (i + 1) % Math.max(1, readyFrameCountRef.current)),
-      ENTRANCE_FRAME_MS,
-    );
+    if (reducedMotion) return undefined;
+    const id = setInterval(() => {
+      setFrameIdx((i) => {
+        const next = i + 1;
+        // Run through the set once rather than wrapping, so every frame gets its
+        // turn. Sitting on the last one is what tells the loader it may leave.
+        if (next >= frames.length) return i;
+        // Hold instead of skipping when the next frame hasn't decoded yet.
+        if (next >= readyFrameCountRef.current) return i;
+        return next;
+      });
+    }, ENTRANCE_FRAME_MS);
     return () => clearInterval(id);
-  }, [hasFrames, exiting, readyFrameCountRef]);
+  }, [hasFrames, exiting, reducedMotion, frames.length, readyFrameCountRef]);
 
   useEffect(() => {
     if (!imagesReady || !enterDone || exiting) return;
