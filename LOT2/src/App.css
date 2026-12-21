@@ -445,10 +445,18 @@
 .gallery-item {
   overflow: hidden;
   background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  justify-content: center;
 }
+/* Fit the image inside the column without letting it outgrow the source.
+   `max-width` keeps wide landscapes filling the column as before, `max-height`
+   stops tall portraits running over two screenfuls, and the intrinsic size caps
+   stop a small source being blown up past its own resolution into a blur. */
 .gallery-item img {
-  width: 100%;
+  width: auto;
   height: auto;
+  max-width: min(100%, var(--gallery-natural-width, 100%));
+  max-height: 80vh;
   vertical-align: middle;
 }
 

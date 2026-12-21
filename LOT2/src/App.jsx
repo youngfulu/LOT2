@@ -60,6 +60,17 @@ function imageUrl(folderPath, filename, thumb = false) {
   return `${IMAGE_BASE}/${p.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+/**
+ * Publish an image's own pixel width to CSS as `--gallery-natural-width`, so the
+ * gallery can stop short of upscaling it. CSS has no way to read intrinsic size,
+ * and a cached image is already complete before onLoad would fire, so this runs
+ * from the ref too.
+ */
+function markNaturalWidth(img) {
+  if (!img || !img.naturalWidth) return;
+  img.style.setProperty('--gallery-natural-width', `${img.naturalWidth}px`);
+}
+
 function sortByYear(projects) {
   const yearNum = (y) => {
     const n = parseInt(String(y || '').trim(), 10);
@@ -232,7 +243,16 @@ function StartScreen({ frames = [], entranceListReady = false, onDismiss }) {
       aria-label="Start screen"
       aria-modal="true"
     >
-      {bgOn && frameSrc && <img className="start-screen__bg" src={frameSrc} alt="" decoding="async" />}
+      {bgOn && frameSrc && (
+        <img
+          className="start-screen__bg"
+          src={frameSrc}
+          alt=""
+          decoding="async"
+          ref={fitEntranceFrame}
+          onLoad={(e) => fitEntranceFrame(e.currentTarget)}
+        />
+      )}
       <div className="start-screen__fade" />
       <div className="start-screen__logo" aria-hidden>
         <span className="start-screen__lot">LOT</span>
@@ -338,6 +358,26 @@ const ENTRANCE_FRAME_MS = 200;
 const LOADER_FRAME_MS = Math.round(ENTRANCE_FRAME_MS / 1.7);
 
 /**
+ * Entrance frames are shown full-bleed with `object-fit: cover`, which enlarges a
+ * frame until it fills the screen however small it is. One frame is only 395x549,
+ * so on a desktop screen cover blew it up past 3x and its subject ran well over
+ * the viewport. Past this much enlargement fall back to `scale-down`, which keeps
+ * the frame at its own size, centred on the backdrop. The threshold sits above
+ * every other frame's cover scale, so the rest stay full-bleed as before.
+ */
+const FRAME_MAX_COVER_SCALE = 2.5;
+
+function fitEntranceFrame(img) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  const boxW = img.clientWidth;
+  const boxH = img.clientHeight;
+  if (!boxW || !boxH) return;
+  const coverScale = Math.max(boxW / img.naturalWidth, boxH / img.naturalHeight);
+  // '' hands the element back to the stylesheet's `cover`.
+  img.style.objectFit = coverScale > FRAME_MAX_COVER_SCALE ? 'scale-down' : '';
+}
+
+/**
  * Entrance frame URL. `web` picks the built webp from scripts/build-entrance.js
  * (named `<original name>.webp`, same convention as the image thumbs); the mobile
  * start screen keeps using the originals.
@@ -360,46 +400,44 @@ const LOADER_HOLD_STILL_MS = 1600;
 const LOADER_HOLD_MAX_MS = 5000;
 
 /**
- * Decode entrance frames one at a time and report how many are in cache.
+ * Decode the whole entrance frame set, and report when every frame is in cache.
  *
- * The start screen waits for the whole set via Promise.all, which is fine on a
- * phone that has nothing else to show. The desktop index is already racing to
- * preload its own thumbs, and the frame set runs to ~11 MB, so here the carousel
- * cycles whatever has landed and picks up the rest as they arrive.
+ * The carousel only starts once this is true, so it never advances onto a frame
+ * that hasn't landed: a half-loaded set would stutter or flash blank. Until then
+ * the loader shows the plain wordmark. Frames are decoded one at a time rather
+ * than all at once so the set doesn't compete with the index thumbnail preload.
  */
-function useProgressiveEntranceFrames(frames, enabled) {
-  const [readyCount, setReadyCount] = useState(0);
-  // Mirror of readyCount for the cycling interval to read. Without it the
-  // interval would list readyCount as a dependency and be torn down and rebuilt
-  // on every decode, restarting its timer and stalling the carousel.
-  const readyCountRef = useRef(0);
-  const setBoth = useCallback((n) => {
-    readyCountRef.current = n;
-    setReadyCount(n);
-  }, []);
+function useEntranceFramesReady(frames, enabled) {
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!enabled || !frames.length) {
-      setBoth(0);
+      setReady(false);
       return undefined;
     }
     let cancelled = false;
-    setBoth(0);
+    setReady(false);
     (async () => {
-      for (let i = 0; i < frames.length; i++) {
-        await preloadEntranceFrame(entranceUrl(frames[i], true));
+      for (const frame of frames) {
+        await preloadEntranceFrame(entranceUrl(frame, true));
         if (cancelled) return;
-        setBoth(i + 1);
       }
+      setReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [frames, enabled, setBoth]);
-  return [readyCount, readyCountRef];
+  }, [frames, enabled]);
+  return ready;
 }
 
 /** Desktop only: LOT2 over the entrance frame carousel, until index images preloaded. */
-function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = false, onComplete }) {
+function DesktopIndexLoader({
+  imagesReady,
+  frames = [],
+  entranceListReady = false,
+  carousel = true,
+  onComplete,
+}) {
   const [entered, setEntered] = useState(false);
   const [enterDone, setEnterDone] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -414,11 +452,9 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
     }
   });
 
-  const [readyFrameCount, readyFrameCountRef] = useProgressiveEntranceFrames(
-    frames,
-    entranceListReady,
-  );
-  const hasFrames = readyFrameCount > 0;
+  // `carousel` is false when the visitor has already seen it this visit, so the
+  // frames aren't fetched again either.
+  const framesReady = useEntranceFramesReady(frames, carousel && entranceListReady);
 
   const finish = useCallback(() => {
     if (finishedRef.current) return;
@@ -431,22 +467,25 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
     return () => cancelAnimationFrame(id);
   }, []);
 
-  // Hold until the carousel has been all the way round. Until entrance.json
-  // lands, assume there are frames — starting short would let the loader exit
-  // before the list arrives and the carousel would never show at all. Timed
-  // fallbacks are measured from mount so they don't restart mid-hold.
-  const noFrames = entranceListReady && !frames.length;
-  // frameIdx only moves forward and stops on the last frame, so reaching it
-  // means the whole set has been on screen.
-  const allFramesShown = frames.length > 1 && hasFrames && frameIdx >= frames.length - 1;
+  // Hold until the carousel has been all the way round. frameIdx only moves
+  // forward and stops on the last frame, so reaching it means the whole set has
+  // been on screen. Once the frames are ready the run is bounded (13 frames at
+  // LOADER_FRAME_MS is about 1.5 s), so it needs no ceiling of its own.
+  const allFramesShown = framesReady && frames.length > 1 && frameIdx >= frames.length - 1;
+  // Fallbacks for the cases where counting frames can't decide it: no carousel
+  // at all, and reduced motion, where it holds one still frame and would never
+  // finish counting. The ceiling covers a connection too slow to decode the set,
+  // where the wordmark stands alone rather than stranding the visitor. All are
+  // measured from mount so they don't restart mid-hold.
+  const noCarousel = !carousel || (entranceListReady && !frames.length);
   useEffect(() => {
     if (allFramesShown) {
       setEnterDone(true);
       return undefined;
     }
     let holdMs = LOADER_HOLD_MAX_MS;
-    if (noFrames) holdMs = LOADER_HOLD_NO_FRAMES_MS;
-    else if (reducedMotion) holdMs = LOADER_HOLD_STILL_MS;
+    if (noCarousel) holdMs = LOADER_HOLD_NO_FRAMES_MS;
+    else if (framesReady && reducedMotion) holdMs = LOADER_HOLD_STILL_MS;
     const remaining = Math.max(0, mountedAtRef.current + holdMs - Date.now());
     if (!remaining) {
       setEnterDone(true);
@@ -454,27 +493,24 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
     }
     const t = window.setTimeout(() => setEnterDone(true), remaining);
     return () => clearTimeout(t);
-  }, [noFrames, allFramesShown, reducedMotion]);
+  }, [noCarousel, allFramesShown, framesReady, reducedMotion]);
 
-  // Advance only over frames already decoded, so a slow frame never shows blank.
-  // A 5 fps flicker is exactly what prefers-reduced-motion is for, so hold frame
-  // one instead — the picture still shows, it just doesn't move.
+  // Every frame is decoded before this starts, so advancing can never land on a
+  // blank. An 8 fps flicker is exactly what prefers-reduced-motion is for, so
+  // hold frame one instead — the picture still shows, it just doesn't move.
   useEffect(() => {
-    if (!hasFrames || exiting) return undefined;
+    if (!framesReady || exiting) return undefined;
     if (reducedMotion) return undefined;
     const id = setInterval(() => {
       setFrameIdx((i) => {
         const next = i + 1;
         // Run through the set once rather than wrapping, so every frame gets its
         // turn. Sitting on the last one is what tells the loader it may leave.
-        if (next >= frames.length) return i;
-        // Hold instead of skipping when the next frame hasn't decoded yet.
-        if (next >= readyFrameCountRef.current) return i;
-        return next;
+        return next >= frames.length ? i : next;
       });
     }, LOADER_FRAME_MS);
     return () => clearInterval(id);
-  }, [hasFrames, exiting, reducedMotion, frames.length, readyFrameCountRef]);
+  }, [framesReady, exiting, reducedMotion, frames.length]);
 
   useEffect(() => {
     if (!imagesReady || !enterDone || exiting) return;
@@ -513,20 +549,22 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
       aria-live="polite"
       aria-label="Loading index"
     >
-      {hasFrames && (
+      {framesReady && (
         <img
           className="desktop-index-loader__bg"
-          src={entranceUrl(frames[frameIdx % Math.max(1, readyFrameCount)], true)}
+          src={entranceUrl(frames[frameIdx % frames.length], true)}
           alt=""
           decoding="async"
+          ref={fitEntranceFrame}
+          onLoad={(e) => fitEntranceFrame(e.currentTarget)}
           onError={(e) => {
-            e.currentTarget.src = entranceUrl(frames[frameIdx % Math.max(1, readyFrameCount)], false);
+            e.currentTarget.src = entranceUrl(frames[frameIdx % frames.length], false);
           }}
         />
       )}
-      {hasFrames && <div className="desktop-index-loader__fade" />}
+      {framesReady && <div className="desktop-index-loader__fade" />}
       <span
-        className={`desktop-index-loader__logo ${hasFrames ? 'desktop-index-loader__logo--over-frames' : ''}`}
+        className={`desktop-index-loader__logo ${framesReady ? 'desktop-index-loader__logo--over-frames' : ''}`}
       >
         LOT2
       </span>
@@ -737,6 +775,18 @@ function Home({ projects, entranceFrames, entranceListReady }) {
   const [hoveredProject, setHoveredProject] = useState(null);
   const imagesReady = usePreloadIndexImages(projects);
   const [desktopLoaderDone, setDesktopLoaderDone] = useState(false);
+  // The entrance carousel plays once per visit, on the same terms as the mobile
+  // start screen below: coming back to the index from a project shows the plain
+  // wordmark, while a reload counts as entering the site again.
+  const [loaderCarousel] = useState(() => {
+    try {
+      const navType = performance.getEntriesByType('navigation')?.[0]?.type || '';
+      if (navType === 'reload') return true;
+      return !sessionStorage.getItem('lot2_loader_seen');
+    } catch {
+      return true;
+    }
+  });
   const [showStart, setShowStart] = useState(() => {
     try {
       const navEntries = performance.getEntriesByType('navigation');
@@ -886,7 +936,11 @@ function Home({ projects, entranceFrames, entranceListReady }) {
           imagesReady={imagesReady}
           frames={entranceFrames}
           entranceListReady={entranceListReady}
-          onComplete={() => setDesktopLoaderDone(true)}
+          carousel={loaderCarousel}
+          onComplete={() => {
+            try { sessionStorage.setItem('lot2_loader_seen', '1'); } catch {}
+            setDesktopLoaderDone(true);
+          }}
         />
       )}
 
@@ -1111,6 +1165,8 @@ function ProjectDetail({ projects }) {
                   alt={`${project.name} ${i + 1}`}
                   loading={i < 4 ? 'eager' : 'lazy'}
                   decoding="async"
+                  ref={markNaturalWidth}
+                  onLoad={(e) => markNaturalWidth(e.currentTarget)}
                 />
               </div>
             ))}
