@@ -332,8 +332,10 @@ function usePreloadIndexImages(projects) {
   return ready || !projects.length;
 }
 
-/** Cadence of the entrance frame carousel, shared by the start screen and the desktop loader. */
+/** Cadence of the mobile start screen's entrance frame carousel. */
 const ENTRANCE_FRAME_MS = 200;
+/** The desktop loader runs the same frames 1.7x faster than the start screen. */
+const LOADER_FRAME_MS = Math.round(ENTRANCE_FRAME_MS / 1.7);
 
 /**
  * Entrance frame URL. `web` picks the built webp from scripts/build-entrance.js
@@ -348,7 +350,7 @@ function entranceUrl(name, web = false) {
 /**
  * The desktop loader stays up until the carousel has shown every frame, so the
  * set reads in full the way it does on the mobile start screen (13 frames at
- * ENTRANCE_FRAME_MS ≈ 2.6 s). The two fallbacks below cover the cases where
+ * LOADER_FRAME_MS ≈ 1.5 s). The two fallbacks below cover the cases where
  * counting frames can't decide it: no frames at all, and reduced motion, where
  * the carousel holds one still frame and would otherwise never finish counting.
  */
@@ -470,7 +472,7 @@ function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = fals
         if (next >= readyFrameCountRef.current) return i;
         return next;
       });
-    }, ENTRANCE_FRAME_MS);
+    }, LOADER_FRAME_MS);
     return () => clearInterval(id);
   }, [hasFrames, exiting, reducedMotion, frames.length, readyFrameCountRef]);
 
