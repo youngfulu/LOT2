@@ -170,7 +170,7 @@ function StartScreen({ frames = [], entranceListReady = false, onDismiss }) {
 
   useEffect(() => {
     if (!bgOn || !frames.length) return;
-    const id = setInterval(() => setFrameIdx((i) => (i + 1) % frames.length), 200);
+    const id = setInterval(() => setFrameIdx((i) => (i + 1) % frames.length), ENTRANCE_FRAME_MS);
     return () => clearInterval(id);
   }, [bgOn, frames.length]);
 
@@ -332,12 +332,81 @@ function usePreloadIndexImages(projects) {
   return ready || !projects.length;
 }
 
-/** Desktop only: LOT2 fades in 0.5s, stays until index images preloaded, fades out 0.25s. */
-function DesktopIndexLoader({ imagesReady, onComplete }) {
+/** Cadence of the entrance frame carousel, shared by the start screen and the desktop loader. */
+const ENTRANCE_FRAME_MS = 200;
+
+/**
+ * Entrance frame URL. `web` picks the built webp from scripts/build-entrance.js
+ * (named `<original name>.webp`, same convention as the image thumbs); the mobile
+ * start screen keeps using the originals.
+ */
+function entranceUrl(name, web = false) {
+  const p = web ? `web/${name}.webp` : name;
+  return `${ENTRANCE_BASE}/${p.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/**
+ * Hold the desktop loader long enough for the frame carousel to read as a moment
+ * rather than a flash — the mobile start screen reveals its "2" at 1560 ms, so the
+ * same beat applies here. With no frames there is nothing to wait for, so the
+ * loader keeps its original short hold.
+ */
+const LOADER_HOLD_MS = 1600;
+const LOADER_HOLD_NO_FRAMES_MS = 500;
+
+/**
+ * Decode entrance frames one at a time and report how many are in cache.
+ *
+ * The start screen waits for the whole set via Promise.all, which is fine on a
+ * phone that has nothing else to show. The desktop index is already racing to
+ * preload its own thumbs, and the frame set runs to ~11 MB, so here the carousel
+ * cycles whatever has landed and picks up the rest as they arrive.
+ */
+function useProgressiveEntranceFrames(frames, enabled) {
+  const [readyCount, setReadyCount] = useState(0);
+  // Mirror of readyCount for the cycling interval to read. Without it the
+  // interval would list readyCount as a dependency and be torn down and rebuilt
+  // on every decode, restarting its timer and stalling the carousel.
+  const readyCountRef = useRef(0);
+  const setBoth = useCallback((n) => {
+    readyCountRef.current = n;
+    setReadyCount(n);
+  }, []);
+  useEffect(() => {
+    if (!enabled || !frames.length) {
+      setBoth(0);
+      return undefined;
+    }
+    let cancelled = false;
+    setBoth(0);
+    (async () => {
+      for (let i = 0; i < frames.length; i++) {
+        await preloadEntranceFrame(entranceUrl(frames[i], true));
+        if (cancelled) return;
+        setBoth(i + 1);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [frames, enabled, setBoth]);
+  return [readyCount, readyCountRef];
+}
+
+/** Desktop only: LOT2 over the entrance frame carousel, until index images preloaded. */
+function DesktopIndexLoader({ imagesReady, frames = [], entranceListReady = false, onComplete }) {
   const [entered, setEntered] = useState(false);
   const [enterDone, setEnterDone] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const [frameIdx, setFrameIdx] = useState(0);
   const finishedRef = useRef(false);
+  const mountedAtRef = useRef(Date.now());
+
+  const [readyFrameCount, readyFrameCountRef] = useProgressiveEntranceFrames(
+    frames,
+    entranceListReady,
+  );
+  const hasFrames = readyFrameCount > 0;
 
   const finish = useCallback(() => {
     if (finishedRef.current) return;
@@ -350,10 +419,39 @@ function DesktopIndexLoader({ imagesReady, onComplete }) {
     return () => cancelAnimationFrame(id);
   }, []);
 
+  // Assume there are frames until the (tiny) entrance.json says otherwise —
+  // starting short would let the loader exit before the list even lands, and the
+  // carousel would never show. Measured from mount so the hold doesn't restart
+  // when the list arrives and lengthens it.
+  const holdMs = entranceListReady && !frames.length ? LOADER_HOLD_NO_FRAMES_MS : LOADER_HOLD_MS;
   useEffect(() => {
-    const t = window.setTimeout(() => setEnterDone(true), 500);
+    const remaining = Math.max(0, mountedAtRef.current + holdMs - Date.now());
+    if (!remaining) {
+      setEnterDone(true);
+      return undefined;
+    }
+    const t = window.setTimeout(() => setEnterDone(true), remaining);
     return () => clearTimeout(t);
-  }, []);
+  }, [holdMs]);
+
+  // Advance only over frames already decoded, so a slow frame never shows blank.
+  // A 5 fps flicker is exactly what prefers-reduced-motion is for, so hold frame
+  // one instead — the picture still shows, it just doesn't move.
+  useEffect(() => {
+    if (!hasFrames || exiting) return undefined;
+    let reduced = false;
+    try {
+      reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      reduced = false;
+    }
+    if (reduced) return undefined;
+    const id = setInterval(
+      () => setFrameIdx((i) => (i + 1) % Math.max(1, readyFrameCountRef.current)),
+      ENTRANCE_FRAME_MS,
+    );
+    return () => clearInterval(id);
+  }, [hasFrames, exiting, readyFrameCountRef]);
 
   useEffect(() => {
     if (!imagesReady || !enterDone || exiting) return;
@@ -392,7 +490,23 @@ function DesktopIndexLoader({ imagesReady, onComplete }) {
       aria-live="polite"
       aria-label="Loading index"
     >
-      <span className="desktop-index-loader__logo">LOT2</span>
+      {hasFrames && (
+        <img
+          className="desktop-index-loader__bg"
+          src={entranceUrl(frames[frameIdx % Math.max(1, readyFrameCount)], true)}
+          alt=""
+          decoding="async"
+          onError={(e) => {
+            e.currentTarget.src = entranceUrl(frames[frameIdx % Math.max(1, readyFrameCount)], false);
+          }}
+        />
+      )}
+      {hasFrames && <div className="desktop-index-loader__fade" />}
+      <span
+        className={`desktop-index-loader__logo ${hasFrames ? 'desktop-index-loader__logo--over-frames' : ''}`}
+      >
+        LOT2
+      </span>
     </div>
   );
 }
@@ -745,7 +859,12 @@ function Home({ projects, entranceFrames, entranceListReady }) {
       )}
 
       {!desktopLoaderDone && (
-        <DesktopIndexLoader imagesReady={imagesReady} onComplete={() => setDesktopLoaderDone(true)} />
+        <DesktopIndexLoader
+          imagesReady={imagesReady}
+          frames={entranceFrames}
+          entranceListReady={entranceListReady}
+          onComplete={() => setDesktopLoaderDone(true)}
+        />
       )}
 
       <SwipeIndicator indicator={swipeFromIndex} />

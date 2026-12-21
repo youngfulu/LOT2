@@ -87,3 +87,6 @@ scripts/*-list.json
 
 # Local backup archives (never commit — GitHub caps blobs at 100 MB)
 *.zip
+
+# Generated web-sized entrance frames (rebuilt by `npm run build-entrance` during prebuild)
+LOT2/.entrance-web/
