@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { collectExcludedImages, leaf } from './excluded-images.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOT2_ROOT = path.resolve(__dirname, '..');
@@ -69,7 +70,7 @@ function collectWebImagesRecursive(absDir, relPrefix = '') {
   return out;
 }
 
-function scanFolders(dir, basePath = '') {
+function scanFolders(dir, excluded, basePath = '') {
   const list = [];
   if (!fs.existsSync(dir)) return list;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -85,16 +86,18 @@ function scanFolders(dir, basePath = '') {
         if (f.name === 'about.txt') hasAbout = true;
         if (f.name === 'more.txt') hasMore = true;
       }
-      const images = collectWebImagesRecursive(full);
+      const aboutPath = path.join(full, 'about.txt');
+      const { location, city, year, order } = parseAboutForIndex(aboutPath);
+      // Images taken down in about.txt never reach the site. See excluded-images.js.
+      const images = collectWebImagesRecursive(full).filter(
+        (img) => !excluded.has(`${rel}/${leaf(img)}`.toLowerCase()),
+      );
       if (images.length) {
-        const aboutPath = path.join(full, 'about.txt');
         images.sort((a, b) => a.localeCompare(b));
-        const { location, city, year, order } = parseAboutForIndex(aboutPath);
         // Index preview priority:
         // 1) any image whose leaf name starts with "ind_" (nested paths ok)
         // 2) legacy marker "ind_name" in leaf name
         // 3) first image in sorted list
-        const leaf = (p) => (p.includes('/') ? p.split('/').pop() : p) || p;
         const indexImage =
           images.find((img) => /^ind_/i.test(leaf(img))) ||
           images.find((img) => leaf(img).toLowerCase().includes('ind_name')) ||
@@ -121,13 +124,15 @@ function scanFolders(dir, basePath = '') {
 
 function main() {
   const imageSource = IMAGE_SOURCE;
-  const folders = scanFolders(imageSource);
+  const excluded = collectExcludedImages(imageSource);
+  const folders = scanFolders(imageSource, excluded);
   const dest = path.join(LOT2_ROOT, 'public', 'data', 'projects.json');
   const destDir = path.dirname(dest);
   if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
   fs.writeFileSync(dest, JSON.stringify({ folders, imageBase: '/img' }, null, 2), 'utf8');
   console.log('LOT2: image source =', imageSource);
   console.log('LOT2: wrote', folders.length, 'projects to', dest);
+  if (excluded.size) console.log('LOT2: excluded', excluded.size, 'image(s) named in about.txt');
 }
 
 main();

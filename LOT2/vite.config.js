@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
+import { collectExcludedImages } from './scripts/excluded-images.js';
 
 // LOT2: serve/copy images only from final images.
 const IMAGE_SOURCE = path.resolve(process.cwd(), '..', 'final images');
@@ -31,6 +32,16 @@ export default defineConfig(({ command }) => {
             const urlPath = segments.join(path.sep).replace(/%23/g, '#');
             const noThumb = urlPath.replace(/^thumb[/\\]/, '');
             const isThumb = noThumb !== urlPath;
+            // Images taken down in about.txt have no URL in dev either, so what
+            // the dev server shows matches the built site.
+            const relKey = noThumb.split(path.sep).join('/').toLowerCase();
+            const excludedNow = collectExcludedImages(IMAGE_SOURCE);
+            if (
+              excludedNow.has(relKey) ||
+              (isThumb && excludedNow.has(relKey.replace(/\.webp$/, '')))
+            ) {
+              return next();
+            }
             // Thumbs live in .thumbs as `<original name>.webp`; fall back to the
             // full-res original so dev still renders before thumbs are built.
             const candidates = isThumb
@@ -100,14 +111,23 @@ export default defineConfig(({ command }) => {
           if (!isProd || !fs.existsSync(IMAGE_SOURCE)) return;
           const outImg = path.resolve(process.cwd(), 'dist', 'img');
           const outEntrance = path.resolve(process.cwd(), 'dist', 'entrance');
-          function copyRecursive(src, dest) {
+          // Images taken down in about.txt are not published at all, so they have
+          // no URL on the site either. See scripts/excluded-images.js.
+          const excluded = collectExcludedImages(IMAGE_SOURCE);
+          const excludeFilter = (rel) =>
+            excluded.has(rel.toLowerCase()) ||
+            // Thumbs are named `<original name>.webp` beside the same project path.
+            excluded.has(rel.toLowerCase().replace(/\.webp$/, ''));
+          function copyRecursive(src, dest, relPrefix = '') {
             fs.mkdirSync(dest, { recursive: true });
             for (const e of fs.readdirSync(src, { withFileTypes: true })) {
               if (e.name === '.DS_Store') continue;
+              const rel = relPrefix ? `${relPrefix}/${e.name}` : e.name;
               const s = path.join(src, e.name);
               const d = path.join(dest, e.name);
-              if (e.isDirectory()) copyRecursive(s, d);
-              else if (!SKIP_EXT.has(path.extname(e.name).toLowerCase())) fs.copyFileSync(s, d);
+              if (e.isDirectory()) copyRecursive(s, d, rel);
+              else if (SKIP_EXT.has(path.extname(e.name).toLowerCase())) continue;
+              else if (!excludeFilter(rel)) fs.copyFileSync(s, d);
             }
           }
           copyRecursive(IMAGE_SOURCE, outImg);

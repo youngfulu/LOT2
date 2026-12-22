@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sharp from 'sharp';
+import { collectExcludedImages } from './excluded-images.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOT2_ROOT = path.resolve(__dirname, '..');
@@ -29,7 +30,7 @@ const THUMB_FALLBACK_QUALITY = 68;
 const CONCURRENCY = 8;
 
 /** Source files needing a thumb, paired with their output path. */
-function collectJobs(absDir, relPrefix = '') {
+function collectJobs(absDir, excluded, relPrefix = '') {
   const out = [];
   if (!fs.existsSync(absDir)) return out;
   for (const e of fs.readdirSync(absDir, { withFileTypes: true })) {
@@ -39,8 +40,10 @@ function collectJobs(absDir, relPrefix = '') {
     const rel = relPrefix ? `${relPrefix}/${e.name}` : e.name;
     const full = path.join(absDir, e.name);
     if (e.isDirectory()) {
-      out.push(...collectJobs(full, rel));
+      out.push(...collectJobs(full, excluded, rel));
     } else if (SRC_EXT.has(path.extname(e.name).toLowerCase())) {
+      // Images taken down in about.txt get no thumb. See excluded-images.js.
+      if (excluded.has(rel.toLowerCase())) continue;
       out.push({ src: full, dest: path.join(THUMB_OUT, `${rel}.webp`) });
     }
   }
@@ -132,7 +135,7 @@ async function main() {
     console.warn('LOT2: no image source at', IMAGE_SOURCE, '- skipping thumbs');
     return;
   }
-  const all = collectJobs(IMAGE_SOURCE);
+  const all = collectJobs(IMAGE_SOURCE, collectExcludedImages(IMAGE_SOURCE));
   const pruned = pruneOrphans(all);
   if (pruned.removed) {
     console.log(

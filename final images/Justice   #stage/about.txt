@@ -8,3 +8,4 @@ Agency:(Working Knowledge)
 Status: (Finished)
 Contributor: (Ilya Duganov)
 
+exclude: (high-voltage-power-line-16485450.webp)
